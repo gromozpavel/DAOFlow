@@ -1,0 +1,12 @@
+cache/
+out/
+broadcast/**/dry-run/
+broadcast/**/*.s.sol
+
+.env
+.vscode/
+node_modules/
+
+lcov.info
+*.swp
+*.swo
