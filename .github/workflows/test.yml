@@ -1,0 +1,27 @@
+name: Test
+
+on:
+  push:
+    branches: [main, claude/**]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Install dependencies
+        run: git submodule update --init --recursive
+
+      - name: Run tests
+        run: forge test -vvv
+
+      - name: Check coverage
+        run: forge coverage
