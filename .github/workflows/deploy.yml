@@ -46,13 +46,46 @@ jobs:
         env:
           BASESCAN_API_KEY: ${{ secrets.BASESCAN_API_KEY }}
         run: |
-          CONTRACTS=$(jq -r '.transactions[] | select(.transactionType == "CREATE") | .contractAddress' broadcast/Deploy.s.sol/*/run-latest.json)
-          for CONTRACT in $CONTRACTS; do
-            echo "Verifying $CONTRACT"
-            forge verify-contract $CONTRACT \
+          # Extract contract names and addresses from broadcast
+          JSON_FILE=$(ls -t broadcast/Deploy.s.sol/*/run-latest.json | head -1)
+
+          # Parse and verify each contract
+          jq -r '.transactions[] | select(.transactionType == "CREATE") | "\(.contractName):\(.contractAddress)"' $JSON_FILE | while IFS=: read -r NAME ADDR; do
+            echo "Verifying $NAME at $ADDR"
+
+            # Map contract names to their full paths
+            case $NAME in
+              "RolesModule")
+                CONTRACT_PATH="src/modules/RolesModule.sol:RolesModule"
+                ;;
+              "GovernanceModule")
+                CONTRACT_PATH="src/modules/GovernanceModule.sol:GovernanceModule"
+                ;;
+              "TreasuryModule")
+                CONTRACT_PATH="src/modules/TreasuryModule.sol:TreasuryModule"
+                ;;
+              "RegistryModule")
+                CONTRACT_PATH="src/modules/RegistryModule.sol:RegistryModule"
+                ;;
+              "DAOFlow")
+                CONTRACT_PATH="src/DAOFlow.sol:DAOFlow"
+                ;;
+              "ERC1967Proxy")
+                # Skip proxy verification - it's from OpenZeppelin
+                echo "Skipping ERC1967Proxy (library contract)"
+                continue
+                ;;
+              *)
+                echo "Unknown contract: $NAME, skipping"
+                continue
+                ;;
+            esac
+
+            forge verify-contract $ADDR $CONTRACT_PATH \
               --chain ${{ inputs.network }} \
-              --watch || true
-            sleep 2
+              --watch || echo "Failed to verify $NAME, continuing..."
+
+            sleep 3
           done
 
       - name: Extract deployed addresses
