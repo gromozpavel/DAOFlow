@@ -55,8 +55,41 @@ jobs:
             sleep 2
           done
 
+      - name: Extract deployed addresses
+        run: |
+          ADDRESSES=$(jq -r '.transactions[] | select(.transactionType == "CREATE") | .contractAddress' broadcast/Deploy.s.sol/*/run-latest.json)
+          echo "DEPLOYED_ADDRESSES<<EOF" >> $GITHUB_ENV
+          echo "$ADDRESSES" >> $GITHUB_ENV
+          echo "EOF" >> $GITHUB_ENV
+
+          # Save to file
+          echo "$ADDRESSES" > deployed_addresses.txt
+          echo "Network: ${{ inputs.network }}" >> deployed_addresses.txt
+          echo "Timestamp: $(date)" >> deployed_addresses.txt
+
       - name: Upload deployment artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: deployment-${{ inputs.network }}
-          path: broadcast/Deploy.s.sol/*/run-latest.json
+          name: deployment-${{ inputs.network }}-${{ github.run_number }}
+          path: |
+            broadcast/Deploy.s.sol/*/run-latest.json
+            deployed_addresses.txt
+
+      - name: Comment deployment addresses
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          echo "## 🚀 Deployment Successful on ${{ inputs.network }}"
+          echo ""
+          echo "### Deployed Addresses:"
+          echo '```'
+          cat deployed_addresses.txt
+          echo '```'
+          echo ""
+          echo "### Next Steps:"
+          echo "1. Add these addresses to GitHub Secrets:"
+          echo "   - DAOFLOW_PROXY_ADDRESS"
+          echo "   - GOVERNANCE_PROXY_ADDRESS"
+          echo "   - ROLES_PROXY_ADDRESS"
+          echo "   - TREASURY_PROXY_ADDRESS"
+          echo "2. Run 'On-chain Interaction' workflow with action: grant-roles"
+          echo "3. Create your first proposal!"

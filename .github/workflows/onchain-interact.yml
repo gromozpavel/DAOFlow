@@ -1,0 +1,169 @@
+name: On-chain Interaction
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Action to perform'
+        required: true
+        type: choice
+        options:
+          - create-proposal
+          - vote-on-proposal
+          - queue-proposal
+          - execute-proposal
+          - grant-roles
+      network:
+        description: 'Network'
+        required: true
+        type: choice
+        options:
+          - base-sepolia
+          - base
+      proposal_id:
+        description: 'Proposal ID (for vote/queue/execute)'
+        required: false
+        type: string
+      recipient:
+        description: 'Recipient address (for create-proposal)'
+        required: false
+        type: string
+      amount:
+        description: 'Amount in USDC (for create-proposal)'
+        required: false
+        type: string
+
+jobs:
+  interact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Install dependencies
+        run: git submodule update --init --recursive
+
+      - name: Set network variables
+        run: |
+          if [ "${{ inputs.network }}" == "base-sepolia" ]; then
+            echo "RPC_URL=${{ secrets.BASE_SEPOLIA_RPC_URL }}" >> $GITHUB_ENV
+            echo "CHAIN_ID=84532" >> $GITHUB_ENV
+          else
+            echo "RPC_URL=${{ secrets.BASE_MAINNET_RPC_URL }}" >> $GITHUB_ENV
+            echo "CHAIN_ID=8453" >> $GITHUB_ENV
+          fi
+
+      - name: Load deployed addresses
+        run: |
+          echo "DAOFLOW_PROXY=${{ secrets.DAOFLOW_PROXY_ADDRESS }}" >> $GITHUB_ENV
+          echo "GOVERNANCE_PROXY=${{ secrets.GOVERNANCE_PROXY_ADDRESS }}" >> $GITHUB_ENV
+          echo "ROLES_PROXY=${{ secrets.ROLES_PROXY_ADDRESS }}" >> $GITHUB_ENV
+          echo "TREASURY_PROXY=${{ secrets.TREASURY_PROXY_ADDRESS }}" >> $GITHUB_ENV
+
+      - name: Grant Roles
+        if: inputs.action == 'grant-roles'
+        env:
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+        run: |
+          # Grant proposer role
+          cast send $ROLES_PROXY \
+            "grantRoleWithPower(bytes32,address,uint256)" \
+            0xb09aa5aeb3702cfd50b6b62bc4532604938f21248a27a1d5ca736082b6819cc1 \
+            $(cast wallet address $PRIVATE_KEY) \
+            0 \
+            --rpc-url $RPC_URL \
+            --private-key $PRIVATE_KEY
+
+          sleep 2
+
+          # Grant voter role with power
+          cast send $ROLES_PROXY \
+            "grantRoleWithPower(bytes32,address,uint256)" \
+            0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6 \
+            $(cast wallet address $PRIVATE_KEY) \
+            1000000000000000000000000 \
+            --rpc-url $RPC_URL \
+            --private-key $PRIVATE_KEY
+
+          sleep 2
+
+          # Grant executor role
+          cast send $ROLES_PROXY \
+            "grantRoleWithPower(bytes32,address,uint256)" \
+            0xd8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e63 \
+            $(cast wallet address $PRIVATE_KEY) \
+            0 \
+            --rpc-url $RPC_URL \
+            --private-key $PRIVATE_KEY
+
+      - name: Create Proposal
+        if: inputs.action == 'create-proposal'
+        env:
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+        run: |
+          forge script script/Interact.s.sol \
+            --rpc-url $RPC_URL \
+            --broadcast \
+            --slow
+
+      - name: Vote on Proposal
+        if: inputs.action == 'vote-on-proposal'
+        env:
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PROPOSAL_ID: ${{ inputs.proposal_id }}
+        run: |
+          forge script script/Vote.s.sol \
+            --rpc-url $RPC_URL \
+            --broadcast \
+            --slow
+
+      - name: Queue Proposal
+        if: inputs.action == 'queue-proposal'
+        env:
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+        run: |
+          cast send $GOVERNANCE_PROXY \
+            "queueProposal(uint256)" \
+            ${{ inputs.proposal_id }} \
+            --rpc-url $RPC_URL \
+            --private-key $PRIVATE_KEY
+
+      - name: Execute Proposal
+        if: inputs.action == 'execute-proposal'
+        env:
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+        run: |
+          cast send $GOVERNANCE_PROXY \
+            "executeProposal(uint256)" \
+            ${{ inputs.proposal_id }} \
+            --rpc-url $RPC_URL \
+            --private-key $PRIVATE_KEY
+
+      - name: Get on-chain state
+        run: |
+          echo "=== On-chain State ==="
+
+          echo "Proposal count:"
+          cast call $GOVERNANCE_PROXY "proposalCount()(uint256)" --rpc-url $RPC_URL
+
+          if [ "${{ inputs.proposal_id }}" != "" ]; then
+            echo "Proposal ${{ inputs.proposal_id }} details:"
+            cast call $GOVERNANCE_PROXY "getProposal(uint256)" ${{ inputs.proposal_id }} --rpc-url $RPC_URL
+          fi
+
+          echo "Your voting power:"
+          cast call $ROLES_PROXY "getVotingPower(address)(uint256)" $(cast wallet address) --rpc-url $RPC_URL || echo "0"
+
+          echo "Treasury balance:"
+          cast call $TREASURY_PROXY "getBalance()(uint256)" --rpc-url $RPC_URL || echo "0"
+
+      - name: Upload transaction logs
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transaction-logs-${{ inputs.action }}-${{ github.run_number }}
+          path: broadcast/
