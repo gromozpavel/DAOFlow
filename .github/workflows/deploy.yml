@@ -1,0 +1,62 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      network:
+        description: 'Network to deploy to'
+        required: true
+        type: choice
+        options:
+          - base-sepolia
+          - base
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Install dependencies
+        run: git submodule update --init --recursive
+
+      - name: Set RPC URL
+        run: |
+          if [ "${{ inputs.network }}" == "base-sepolia" ]; then
+            echo "RPC_URL=${{ secrets.BASE_SEPOLIA_RPC_URL }}" >> $GITHUB_ENV
+          else
+            echo "RPC_URL=${{ secrets.BASE_MAINNET_RPC_URL }}" >> $GITHUB_ENV
+          fi
+
+      - name: Deploy contracts
+        env:
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+        run: |
+          forge script script/Deploy.s.sol \
+            --rpc-url $RPC_URL \
+            --broadcast \
+            -vvvv
+
+      - name: Verify contracts
+        env:
+          BASESCAN_API_KEY: ${{ secrets.BASESCAN_API_KEY }}
+        run: |
+          CONTRACTS=$(jq -r '.transactions[] | select(.transactionType == "CREATE") | .contractAddress' broadcast/Deploy.s.sol/*/run-latest.json)
+          for CONTRACT in $CONTRACTS; do
+            echo "Verifying $CONTRACT"
+            forge verify-contract $CONTRACT \
+              --chain ${{ inputs.network }} \
+              --watch || true
+            sleep 2
+          done
+
+      - name: Upload deployment artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-${{ inputs.network }}
+          path: broadcast/Deploy.s.sol/*/run-latest.json
